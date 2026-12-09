@@ -1,11 +1,37 @@
 // Training rubric. No item or limit here is claimed to be a national standard.
 export const checks = Object.freeze({
-  metals: { title: '重金属示例', scope: 'material', method: 'SIM-MET', unit: 'mg/kg', upper: 10, digits: 2 },
-  softener: { title: '增塑剂示例', scope: 'material', method: 'SIM-PL', unit: '%', upper: 0.1, digits: 3 },
-  pull: { title: '附件拉力示例', scope: 'garment', method: 'SIM-PULL', unit: 'N', lower: 45, digits: 1 },
-  shrink: { title: '洗后尺寸变化示例', scope: 'garment', method: 'SIM-WASH', unit: '%', lower: -3, upper: 3, digits: 1 },
-  appearance: { title: '洗后外观示例', scope: 'garment', method: 'SIM-LOOK', unit: 'grade', lower: 3, upper: 5, digits: 0 },
+  metals: { title: '重金属示例', scope: 'material', station: 'chemical',
+    method: 'SIM-MET', unit: 'mg/kg', upper: 10, digits: 2 },
+  softener: { title: '增塑剂示例', scope: 'material', station: 'chemical',
+    method: 'SIM-PL', unit: '%', upper: 0.1, digits: 3 },
+  pull: { title: '附件拉力示例', scope: 'garment', station: 'structural',
+    method: 'SIM-PULL', unit: 'N', lower: 45, digits: 1 },
+  shrink: { title: '洗后尺寸变化示例', scope: 'garment', station: 'structural',
+    method: 'SIM-WASH', unit: '%', lower: -3, upper: 3, digits: 1 },
+  appearance: { title: '洗后外观示例', scope: 'garment', station: 'structural',
+    method: 'SIM-LOOK', unit: 'grade', lower: 3, upper: 5, digits: 0 },
 });
+
+export const stationKeys = Object.freeze(['chemical', 'structural']);
+
+export const stationTitles = Object.freeze({
+  chemical: '化学质量岗', structural: '结构质量岗',
+});
+
+const stationAliases = Object.freeze({
+  chemical: 'chemical', chem: 'chemical', chemistry: 'chemical',
+  structural: 'structural', struct: 'structural', structure: 'structural',
+});
+
+export function resolveStation(value) {
+  ensure(typeof value === 'string' && Object.hasOwn(stationAliases, value),
+    'station', '质量岗位不存在', 404);
+  return stationAliases[value];
+}
+
+export function stationOf(code) {
+  return getCheck(code).station;
+}
 
 export const styles = {
   romper: {
@@ -29,9 +55,13 @@ export const styles = {
 
 export const stations = {
   wei: { title: '魏工 · 检验员', duty: 'lab' },
+  qiu: { title: '邱工 · 化学质量', duty: 'chemical' },
+  luo: { title: '罗工 · 结构质量', duty: 'structural' },
   han: { title: '韩工 · 放行主管', duty: 'release' },
   lin: { title: '林工 · 仓储', duty: 'warehouse' },
 };
+
+export const signers = Object.freeze({ chemical: 'qiu', structural: 'luo' });
 
 export class DeskError extends Error {
   constructor(status, code, message, detail = undefined) {

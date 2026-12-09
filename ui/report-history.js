@@ -18,13 +18,21 @@ export async function showDecision(context, version, output) {
   try {
     const report = await request('/api/batches/' + encodeURIComponent(context.id) + '/certificate?version=' + version);
     if (!context.current()) return;
+    const approvals = report.stations.map(station => [
+      station.title,
+      station.version ? 'v' + station.version + (station.valid ? ' · 原签认可查' : ' · 原签认缺失') : '未签认',
+    ]);
     output.replaceChildren(details('处置 v' + version, [
       ['结果', label(report.outcome)], ['数量', report.quantity], ['说明', report.note],
+      ...approvals,
     ]),
     table(['物料', '项目', '原版', '原结果', '测量'], report.evidence.map(item => [
       item.lot, item.code, item.report?.revision ?? '—', label(item.result),
       item.report ? item.report.value + ' ' + item.report.unit : '—',
-    ])));
+    ])),
+    table(['岗位', '签认时报告', '原结果'], report.stations.flatMap(station =>
+      station.items.map(item => [station.title, item.reference?.document + ' v' + item.reference?.revision,
+        label(item.result)]))));
   } catch (error) {
     if (context.current()) output.textContent = error.message;
   }
@@ -39,6 +47,9 @@ export async function showComparison(context, before, after, output) {
       label(diff.previous), label(diff.current),
       table(['批号', '项目', '原版本', '新版本', '旧结果', '新结果'], diff.changes.map(item => [
         item.lot, item.code, item.earlier ?? '—', item.later ?? '—', label(item.priorResult), label(item.nextResult),
+      ])),
+      table(['岗位', '原签认', '新签认', '变化'], diff.approvals.map(item => [
+        item.title, item.earlier ?? '—', item.later ?? '—', item.changed ? '换了签认版次' : '沿用原签认',
       ])));
   } catch (error) {
     if (context.current()) output.textContent = error.message;

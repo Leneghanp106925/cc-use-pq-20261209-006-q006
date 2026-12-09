@@ -16,11 +16,33 @@ export function validateSnapshot(data) {
   for (const [id, batch] of Object.entries(data.batches)) {
     ensure(batch.id === id && Number.isSafeInteger(batch.quantity) && batch.quantity > 0,
       'snapshot', '成衣批档案无效', 500);
+    if (batch.stations !== undefined) {
+      ensure(batch.stations && typeof batch.stations === 'object', 'snapshot', '岗位签认档案无效', 500);
+      for (const [station, records] of Object.entries(batch.stations)) {
+        ensure(['chemical', 'structural'].includes(station) && Array.isArray(records),
+          'snapshot', '岗位签认档案无效', 500);
+        let number = 0;
+        for (const record of records) {
+          ensure(record.station === station && record.version === ++number,
+            'snapshot', '岗位签认次序不合法', 500);
+          for (const item of record.items) {
+            if (item.report) locateReport(data, item.report);
+          }
+        }
+      }
+    }
     let number = 0;
     for (const decision of batch.decisions) {
       ensure(decision.version === ++number, 'snapshot', '处置单次序不合法', 500);
       for (const item of decision.requirements) {
         if (item.reference) locateReport(data, item.reference);
+      }
+      if (decision.approvals) {
+        for (const [station, basis] of Object.entries(decision.approvals)) {
+          ensure(!basis || (batch.stations?.[station] ?? [])
+            .some(record => record.version === basis.version && record.fingerprint === basis.fingerprint),
+          'snapshot', '处置单引用了不存在的岗位签认', 500);
+        }
       }
     }
     let dispatched = 0;
@@ -30,6 +52,13 @@ export function validateSnapshot(data) {
       const decision = batch.decisions.find(item => item.version === shipment.decision);
       ensure(decision?.outcome === 'released' && decision.fingerprint === shipment.fingerprint,
         'snapshot', '交接单缺少原放行依据', 500);
+      if (shipment.approvals) {
+        for (const [station, basis] of Object.entries(shipment.approvals)) {
+          ensure(!basis || (batch.stations?.[station] ?? [])
+            .some(record => record.version === basis.version && record.fingerprint === basis.fingerprint),
+          'snapshot', '交接单引用了不存在的岗位签认', 500);
+        }
+      }
       ensure(Number.isSafeInteger(shipment.quantity) && shipment.quantity > 0,
         'snapshot', '出货量无效', 500);
       dispatched += shipment.quantity;

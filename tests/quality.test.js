@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checks, date, registerBatch, obligations, getStyle } from '../quality/catalog.js';
 import { normalizeReport, receiveReport, reportHistory, currentReport, resultOf, affectedBatches } from '../quality/reports.js';
-import { inspectEvidence, releaseStatus, registerDecision, certificate, compareDecision } from '../quality/review.js';
+import { inspectEvidence, releaseStatus, registerDecision, certificate, compareDecision,
+  signStation, coverage, stationFingerprint } from '../quality/review.js';
 import { summarizeInspection, qualityLabel } from '../quality/summary.js';
 import { empty } from '../plant/store.js';
 import { makeReport, sample } from '../plant/demo.js';
+import { signers, stationKeys } from '../quality/catalog.js';
 
 const time = '2026-12-09T01:00:00.000Z';
 const plan = () => ({
@@ -21,11 +23,33 @@ function submit(data, requirement, revision, value) {
   return receiveReport(data, report);
 }
 
+function sign(data, batch, station, extras = {}) {
+  const inspection = inspectEvidence(data, batch);
+  const latest = batch.stations?.[station]?.at(-1) ?? null;
+  if (latest && latest.fingerprint === stationFingerprint(inspection, station)) {
+    return latest;
+  }
+  return signStation(data, batch, {
+    actor: signers[station], signoff: signers[station], station,
+    expectedVersion: batch.stations?.[station]?.length ?? 0,
+    fingerprint: inspection.fingerprint, note: '岗位签认', ...extras,
+  }, time);
+}
+
+function signAll(data, batch) {
+  for (const station of stationKeys) {
+    if (coverage(inspectEvidence(data, batch), batch).stations
+      .find(row => row.station === station).verdict !== 'passed') continue;
+    sign(data, batch, station);
+  }
+}
+
 function decide(data, batch, outcome = 'released', extras = {}) {
   const inspection = inspectEvidence(data, batch);
+  if (outcome === 'released') signAll(data, batch);
   return registerDecision(data, batch, {
     actor: 'han', outcome, expectedVersion: batch.decisions.length,
-    fingerprint: inspection.fingerprint, note: '测试处置', ...extras,
+    fingerprint: inspectEvidence(data, batch).fingerprint, note: '测试处置', ...extras,
   }, time);
 }
 
@@ -213,4 +237,90 @@ test('查看同值新版时仍要重新核验，原凭证的测量和部件始�
   assert.equal(comparison.changes.length, 1);
   assert.deepEqual([comparison.changes[0].earlier, comparison.changes[0].later], [1, 2]);
   assert.deepEqual([comparison.changes[0].earlierValue, comparison.changes[0].laterValue], [0, 0]);
+});
+
+test('两岗位各自签认只在职责范围失效，未变的岗位无需重办', () => {
+  const data = sample();
+  const a = data.batches['G-101'];
+  signAll(data, a);
+  const inspect = inspectEvidence(data, a);
+  const check = coverage(inspect, a);
+  assert.deepEqual(check.stations.map(row => row.status), ['signed', 'signed']);
+  const decision = registerDecision(data, a, {
+    actor: 'han', outcome: 'released', expectedVersion: 0,
+    fingerprint: inspect.fingerprint, note: '两岗签认后办结',
+  }, time);
+  assert.deepEqual(decision.approvals.chemical, { version: 1, fingerprint: check.stations[0].decision.fingerprint });
+  assert.deepEqual(decision.approvals.structural, { version: 1, fingerprint: check.stations[1].decision.fingerprint });
+
+  const sheet = obligations(a).find(row => row.code === 'metals' && row.lot === 'CT-21');
+  submit(data, sheet, 2, 1);
+  const lapsed = coverage(inspectEvidence(data, a), a);
+  assert.deepEqual(lapsed.stations.map(row => [row.station, row.status]),
+    [['chemical', 'recheck'], ['structural', 'signed']]);
+  assert.equal(lapsed.complete, false);
+  assert.equal(releaseStatus(data, a).status, 'recheck');
+  assert.throws(() => registerDecision(data, a, {
+    actor: 'han', outcome: 'released', expectedVersion: 1,
+    fingerprint: inspectEvidence(data, a).fingerprint, note: '缺岗位签认不得办结',
+  }, time), { code: 'coverage' });
+  assert.equal(lapsed.lapsed.length, 1);
+  assert.deepEqual(lapsed.lapsed[0].invalidated.map(row => row.code), ['metals']);
+  sign(data, a, 'chemical');
+  const again = coverage(inspectEvidence(data, a), a);
+  assert.deepEqual(again.stations.map(row => row.status), ['signed', 'signed']);
+  assert.equal(again.stations[1].decision.version, 1);
+  decide(data, a, 'released', { expectedVersion: 1 });
+  const certificateV2 = certificate(data, a, 2);
+  assert.deepEqual(certificateV2.stations.map(row => [row.station, row.version, row.valid]),
+    [['chemical', 2, true], ['structural', 1, true]]);
+  const current = certificate(data, a, 1);
+  assert.equal(current.evidence.find(row => row.code === 'metals' && row.lot === 'CT-21').report.revision, 1);
+  const diff = compareDecision(data, a, 1, 2);
+  assert.deepEqual(diff.approvals.map(row => [row.station, row.earlier, row.later, row.changed]),
+    [['chemical', 1, 2, true], ['structural', 1, 1, false]]);
+});
+
+test('结构报告变动只让结构岗位的重签出现在新交接依据里', () => {
+  const data = sample();
+  const a = data.batches['G-101'];
+  signAll(data, a);
+  decide(data, a);
+  const pull = obligations(a).find(row => row.code === 'pull');
+  submit(data, pull, 2, 46);
+  assert.deepEqual(coverage(inspectEvidence(data, a), a)
+    .stations.map(row => row.status), ['signed', 'recheck']);
+  assert.throws(() => registerDecision(data, a, {
+    actor: 'han', outcome: 'released', expectedVersion: 1,
+    fingerprint: inspectEvidence(data, a).fingerprint, note: '结构岗位未重签',
+  }, time), { code: 'coverage' });
+  const refreshed = signStation(data, a, {
+    actor: 'luo', signoff: 'luo', station: 'structural', expectedVersion: 1,
+    fingerprint: inspectEvidence(data, a).fingerprint, note: '结构报告新版后重签',
+  }, time);
+  assert.equal(refreshed.version, 2);
+  const next = decide(data, a, 'released', { expectedVersion: 1 });
+  assert.deepEqual(next.approvals.chemical.version, 1);
+  assert.deepEqual(next.approvals.structural.version, 2);
+  const certificateV2 = certificate(data, a, 2);
+  const structural = certificateV2.stations.find(row => row.station === 'structural');
+  assert.equal(structural.items.find(row => row.code === 'pull').reference.revision, 2);
+  assert.equal(certificate(data, a, 1).stations.find(row => row.station === 'structural')
+    .items.find(row => row.code === 'pull').reference.revision, 1);
+});
+
+test('同一岗位相同报告重复签认与错岗签认分别拒绝', () => {
+  const data = sample();
+  const a = data.batches['G-101'];
+  sign(data, a, 'chemical');
+  assert.throws(() => signStation(data, a, {
+    actor: 'qiu', signoff: 'qiu', station: 'chemical', expectedVersion: 1,
+    fingerprint: inspectEvidence(data, a).fingerprint, note: '重复签认',
+  }, time), { code: 'same-signoff' });
+  assert.throws(() => signStation(data, a, {
+    actor: 'qiu', signoff: 'qiu', station: 'chemical', expectedVersion: 3,
+    fingerprint: inspectEvidence(data, a).fingerprint, note: '旧版签认',
+  }, time), { code: 'signoff-changed' });
+  assert.throws(() => sign(data, a, 'structural', { fingerprint: 'stale' }), { code: 'evidence-changed' });
+  assert.equal(a.stations.structural, undefined);
 });

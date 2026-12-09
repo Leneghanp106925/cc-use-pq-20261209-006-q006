@@ -18,7 +18,22 @@ function fixture(t, save = saveSnapshot) {
   return { register, desk, file };
 }
 
-function release(desk, id, request = 'release-' + id, outcome = 'released', overrides = {}) {
+function signAll(desk, id, tag) {
+  const seen = desk.inspection(id);
+  for (const station of ['chemical', 'structural']) {
+    const item = seen.coverage.stations.find(row => row.station === station);
+    if (item.status === 'signed') continue;
+    if (item.verdict !== 'passed') continue;
+    desk.signoff(id, station, {
+      actor: station === 'chemical' ? 'qiu' : 'luo', request: tag + '-' + station,
+      expectedVersion: item.decision?.version ?? 0,
+      fingerprint: seen.inspection.fingerprint, note: '模拟岗位签认',
+    });
+  }
+}
+
+function release(desk, id, request = 'release-' + id, outcome = 'released', overrides = {}, prepare = true) {
+  if (prepare && outcome === 'released') signAll(desk, id, request);
   const observed = desk.inspection(id);
   return desk.decide(id, { actor: 'han', request,
     expectedVersion: observed.release.decision?.version ?? 0,
@@ -145,7 +160,7 @@ test('交接单全局唯一，失败不消费流水，成功流水绑定原输�
 test('岗位权限和修订输入分别核验，错误不修改档案', t => {
   const { desk } = fixture(t);
   const initial = desk.dashboard();
-  assert.throws(() => release(desk, 'G-101', 'wrong', 'released', { actor: 'lin' }), { code: 'role' });
+  assert.throws(() => release(desk, 'G-101', 'wrong', 'released', { actor: 'lin' }, false), { code: 'role' });
   const need = desk.inspection('G-101').inspection.items[0];
   assert.throws(() => desk.submitReport({ ...makeReport(need, 2), actor: 'han', request: 'wrong' }), { code: 'role' });
   const invalid = shipForm(desk, 'G-101', 'wrong', 5, { actor: 'wei' });

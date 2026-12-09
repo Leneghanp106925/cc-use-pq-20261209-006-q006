@@ -1,6 +1,6 @@
-import { ensure, identifier, getStyle } from '../quality/catalog.js';
+import { ensure, identifier, getStyle, stationKeys, stationTitles } from '../quality/catalog.js';
 import { affectedBatches, reportHistory } from '../quality/reports.js';
-import { inspectEvidence, releaseStatus } from '../quality/review.js';
+import { inspectEvidence, releaseStatus, coverage } from '../quality/review.js';
 import { inventorySnapshot, stock } from './warehouse.js';
 
 export function dashboard(data) {
@@ -8,14 +8,16 @@ export function dashboard(data) {
     const inspection = inspectEvidence(data, batch);
     const disposition = releaseStatus(data, batch, inspection);
     const quantities = stock(batch);
+    const stations = coverage(inspection, batch).stations;
     return {
       id: batch.id, style: getStyle(batch.style).title, manufactured: batch.manufactured,
       result: inspection.result, missing: inspection.missing, failed: inspection.failed,
       status: disposition.status, version: disposition.decision?.version ?? 0,
+      approvals: Object.fromEntries(stations.map(item => [item.station, item.status])),
       ...quantities, available: disposition.eligible ? quantities.remaining : 0,
     };
   });
-  const counts = { unreviewed: 0, held: 0, recheck: 0, released: 0 };
+  const counts = { unreviewed: 0, unsigned: 0, held: 0, recheck: 0, released: 0 };
   const quantities = { initial: 0, shipped: 0, remaining: 0, available: 0 };
   for (const batch of batches) {
     counts[batch.status] += 1;
@@ -33,10 +35,24 @@ export function lotTrace(data, lot) {
     const matching = inspection.items.filter(item => item.target === 'material' && item.lot === lot);
     const decisions = batch.decisions.map(decision => ({
       version: decision.version, outcome: decision.outcome,
+      approvals: decision.approvals ?? null,
       evidence: decision.requirements.filter(item => item.target === 'material' && item.lot === lot),
     }));
+    const stations = stationKeys.map(station => {
+      const rows = (batch.stations?.[station] ?? []).map(record => ({
+        version: record.version, timestamp: record.timestamp, note: record.note,
+        items: record.items.filter(item => item.lot === lot),
+      }));
+      const review = coverage(inspection, batch).stations.find(item => item.station === station);
+      return { station, title: stationTitles[station], status: review.status,
+        eligible: review.eligible, version: review.decision?.version ?? null,
+        changed: review.invalidated.map(item => ({
+          role: item.role, lot: item.lot, code: item.code,
+          earlier: item.earlier, later: item.later,
+        })), history: rows };
+    });
     return { batch: batch.id, style: getStyle(batch.style).title,
-      roles: batch.parts.filter(part => part.lot === lot), matching, decisions,
+      roles: batch.parts.filter(part => part.lot === lot), matching, decisions, stations,
       inventory: inventorySnapshot(data, batch) };
   });
   const unique = new Map();

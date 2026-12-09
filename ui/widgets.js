@@ -1,7 +1,7 @@
 export const outcomes = {
   passed: '全部通过', failed: '存在不合格', incomplete: '材料不全',
   missing: '缺少报告', unreviewed: '未处置', released: '已放行',
-  held: '暂扣', recheck: '待重新核验',
+  held: '暂扣', recheck: '待重新核验', unsigned: '待岗位签认', signed: '岗位已签认',
 };
 
 export function el(tag, attributes = {}, ...children) {

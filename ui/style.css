@@ -38,9 +38,9 @@ caption { text-align: left; color: #54665c; padding-bottom: 8px; }
 th, td { padding: 11px 10px; border-bottom: 1px solid #edf0ed; vertical-align: top; }
 th { color: #586c61; font-size: 13px; font-weight: 600; background: #f7f9f6; }
 .status { display: inline-block; padding: 3px 8px; font-size: 12px; border-radius: 3px; background: #e9eeeb; color: #4d5f55; }
-.status.passed, .status.released { color: #21633e; background: #e0f1df; }
+.status.passed, .status.released, .status.signed { color: #21633e; background: #e0f1df; }
 .status.failed, .status.held { color: #833a29; background: #fbe4dc; }
-.status.missing, .status.incomplete, .status.recheck { color: #815c19; background: #fff1c8; }
+.status.missing, .status.incomplete, .status.recheck, .status.unsigned { color: #815c19; background: #fff1c8; }
 dl { display: grid; grid-template-columns: 1fr 2fr; margin: 0; gap: 10px; align-items: center; }
 dt { color: #5b6b62; }
 dd { margin: 0; word-break: break-all; }
@@ -57,6 +57,8 @@ fieldset { border: 1px solid #d4ded6; margin: 12px 0; border-radius: 6px; }
 .report-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px; }
 .history-detail { font-size: 12px; }
 .history-detail table { font-size: 12px; }
+.signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.signals .panel { margin-bottom: 0; }
 :focus-visible { outline: 2px solid #477e60; outline-offset: 2px; }
 @media (max-width: 600px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

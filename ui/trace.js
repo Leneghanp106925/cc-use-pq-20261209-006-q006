@@ -11,6 +11,11 @@ export async function render(context) {
     label(item.inventory.release), item.inventory.initial, item.inventory.shipped,
     item.inventory.remaining, item.inventory.available, action('出库档案', 'stock', item.batch, context),
   ]);
+  const approvals = result.usage.flatMap(item => item.stations.map(station => [
+    item.batch, station.title, label(station.status),
+    station.version ? 'v' + station.version : '未签',
+    station.history.map(row => 'v' + row.version).join('、') || '—',
+  ]));
   const materials = result.reports.map(item => panel('检验 ' + item.code,
     table(['版本', '报告', '实测', '检测日', '说明'], item.history.map(row => [
       row.revision, row.document, row.value + ' ' + row.unit, row.tested, row.note,
@@ -19,6 +24,7 @@ export async function render(context) {
     item.batch, move.reference, move.destination, move.quantity,
     el('a', { href: '/api/batches/' + encodeURIComponent(item.batch) + '/certificate?version=' +
       move.decision + '&download=1' }, '处置 v' + move.decision),
+    (move.renewed ?? []).map(row => row.title + ' v' + row.from + '→v' + row.to).join('；') || '—',
   ]));
   context.root.replaceChildren(
     el('div', { class: 'page-title' }, el('h2', {}, '物料追查 ' + result.lot),
@@ -29,7 +35,8 @@ export async function render(context) {
       ['剩余库存', result.totals.remaining], ['当前可出库', result.totals.available],
     ]),
     panel('使用范围', table(['成衣批', '款式', '部件', '处置', '初始', '已出', '在库', '可出', '库存'], usage)),
-    panel('流向', table(['成衣批', '交接单', '交接方', '数量', '当时依据'], shipments)),
+    panel('岗位签认', table(['成衣批', '岗位', '当前状态', '现签认', '历史签认'], approvals)),
+    panel('流向', table(['成衣批', '交接单', '交接方', '数量', '当时依据', '失效后重签'], shipments)),
     el('div', { class: 'report-list' }, materials),
   );
 }

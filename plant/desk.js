@@ -1,6 +1,12 @@
-import { stations, styles, checks, role, findBatch, registerBatch } from '../quality/catalog.js';
+import {
+  stations, styles, checks, role, findBatch, registerBatch, signers, resolveStation,
+  stationTitles, DeskError,
+} from '../quality/catalog.js';
 import { normalizeReport, receiveReport, reportHistory, affectedBatches } from '../quality/reports.js';
-import { inspectEvidence, releaseStatus, registerDecision, certificate, compareDecision } from '../quality/review.js';
+import {
+  inspectEvidence, releaseStatus, registerDecision, certificate, compareDecision,
+  signStation, coverage, stationReview, approvalLapse,
+} from '../quality/review.js';
 import { qualityLabel } from '../quality/summary.js';
 import { dispatch, inventorySnapshot } from './warehouse.js';
 import { dashboard, lotTrace } from './trace.js';
@@ -47,8 +53,27 @@ export class Desk {
     return this.register.read(data => {
       const batch = findBatch(data, id);
       const inspection = inspectEvidence(data, batch);
-      return { batch, inspection, quality: qualityLabel(batch, inspection), release: releaseStatus(data, batch, inspection),
+      const coverageReport = coverage(inspection, batch);
+      return { batch, inspection, quality: qualityLabel(batch, inspection),
+        release: releaseStatus(data, batch, inspection), coverage: coverageReport,
         inventory: inventorySnapshot(data, batch) };
+    });
+  }
+
+  signoff(id, station, body) {
+    const key = resolveStation(station);
+    const signer = body.signoff ?? signers[key];
+    role(body.actor, key);
+    if (body.actor !== signer) {
+      throw new DeskError(403, 'signoff', '签认人须为 ' + stationTitles[key] + ' 对应人员');
+    }
+    return this.register.commit(body.actor, body.request, 'station-signoff', { id, station: key, body }, data => {
+      const batch = findBatch(data, id);
+      const signoff = signStation(data, batch, { ...body, station: key }, this.clock());
+      const inspection = inspectEvidence(data, batch);
+      const review = stationReview(inspection, batch, key);
+      return { id, station: key, signoff, review,
+        coverage: coverage(inspection, batch), inventory: inventorySnapshot(data, batch) };
     });
   }
 

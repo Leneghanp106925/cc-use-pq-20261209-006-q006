@@ -37,6 +37,14 @@ test('真实 HTTP 校验隔离当前、旧版本和仓储办理', async t => {
   assert.equal(overview.body.quantities.initial, 260);
   const detail = await read('/api/batches/G-101');
   const matrix = detail.body.inspection;
+  for (const [station, actor] of [['chemical', 'qiu'], ['structural', 'luo']]) {
+    const signed = await post('/api/batches/G-101/signoff/' + station, {
+      actor, request: 'sign-' + station, expectedVersion: 0,
+      fingerprint: matrix.fingerprint, note: '当前报告签认',
+    });
+    assert.equal(signed.status, 200);
+    assert.equal(signed.body.review.status, 'signed');
+  }
   const form = {
     actor: 'han', request: 'approve', outcome: 'released',
     expectedVersion: 0, fingerprint: matrix.fingerprint, note: '确认模拟证据',
@@ -134,4 +142,60 @@ test('实际构建资源的分包入口、响应类型和字节长度相符', as
   assert.match(css.headers.get('content-type'), /text\/css/);
   const missing = await fetch(origin + '/assets/unknown.js');
   assert.equal(missing.status, 404);
+});
+
+test('岗位签认、部分重签与过期签认出库由 HTTP 明确区分', async t => {
+  const { read, post } = await fixture(t);
+  const detail = (await read('/api/batches/G-101')).body;
+  const sign = (station, actor, overrides = {}) => post('/api/batches/G-101/signoff/' + station, {
+    actor, request: 'http-sign-' + station,
+    expectedVersion: 0, fingerprint: detail.inspection.fingerprint, note: '模拟签认', ...overrides,
+  });
+  const first = await sign('chemical', 'qiu');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.review.status, 'signed');
+  assert.equal(first.body.coverage.complete, false);
+  const forged = await sign('chemical', 'luo');
+  assert.equal(forged.status, 403);
+  assert.equal(forged.body.code, 'role');
+  assert.equal((await sign('chemical', 'qiu', { request: 'http-sign-retry', expectedVersion: 1 }))
+    .body.code, 'same-signoff');
+  assert.equal((await post('/api/batches/G-101/signoff/unknown', {
+    actor: 'qiu', request: 'unknown-post', expectedVersion: 0, fingerprint: detail.inspection.fingerprint,
+  })).body.code, 'station');
+
+  const structural = await sign('structural', 'luo');
+  assert.equal(structural.body.coverage.complete, true);
+  const decision = await post('/api/batches/G-101/decision', {
+    actor: 'han', request: 'both-signed', outcome: 'released', expectedVersion: 0,
+    fingerprint: detail.inspection.fingerprint, note: '两岗签认',
+  });
+  assert.equal(decision.status, 200);
+  assert.deepEqual(decision.body.decision.approvals.chemical.version, 1);
+
+  const item = detail.inspection.items.find(row => row.code === 'metals' && row.lot === 'CT-21');
+  await post('/api/reports', { ...makeReport(item, 2, 1), actor: 'wei', request: 'chemical-v2' });
+  const changed = (await read('/api/batches/G-101')).body;
+  assert.deepEqual(changed.coverage.stations.map(row => [row.station, row.status]),
+    [['chemical', 'recheck'], ['structural', 'signed']]);
+  assert.equal(changed.coverage.lapsed[0].invalidated[0].code, 'metals');
+  const signOff = await post('/api/batches/G-101/signoff/chemical', {
+    actor: 'qiu', request: 'http-sign-again', expectedVersion: 1,
+    fingerprint: changed.inspection.fingerprint, note: '化学新版重签',
+  });
+  assert.equal(signOff.status, 200);
+  assert.equal(signOff.body.signoff.version, 2);
+  const renewed = await post('/api/batches/G-101/decision', {
+    actor: 'han', request: 'renew', outcome: 'released', expectedVersion: 1,
+    fingerprint: changed.inspection.fingerprint, note: '化学重签后放行',
+  });
+  assert.equal(renewed.status, 200);
+  assert.deepEqual(renewed.body.decision.approvals.structural.version, 1);
+  assert.deepEqual(renewed.body.decision.approvals.chemical.version, 2);
+  const compare = (await read('/api/batches/G-101/compare?before=1&after=2')).body;
+  assert.deepEqual(compare.approvals.map(row => [row.station, row.earlier, row.later, row.changed]),
+    [['chemical', 1, 2, true], ['structural', 1, 1, false]]);
+  const certificate = (await read('/api/batches/G-101/certificate?version=1')).body;
+  assert.deepEqual(certificate.stations.map(row => [row.station, row.version, row.valid]),
+    [['chemical', 1, true], ['structural', 1, true]]);
 });

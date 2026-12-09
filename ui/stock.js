@@ -16,6 +16,15 @@ export async function render(context) {
     () => context.current() && context.refresh(),
   ]);
   if (record.available === 0) send.disabled = true;
+  const approvalText = move => {
+    if (!move.approvals) return '未记录岗位签认';
+    return ['chemical', 'structural'].map(station => {
+      const approval = move.approvals[station];
+      return (station === 'chemical' ? '化学' : '结构') + (approval ? ' v' + approval.version : ' 未签');
+    }).join(' / ');
+  };
+  const renewedText = move => (move.renewed ?? []).map(item =>
+    item.title + ' v' + item.from + '→v' + item.to + '（' + item.codes.join('、') + '）').join('；') || '—';
   context.root.replaceChildren(
     el('div', { class: 'page-title' }, el('h2', {}, '出库 ' + record.batch),
       action('返回检验', 'inspection', record.batch, context), action('总览', 'queue', '', context)),
@@ -27,11 +36,12 @@ export async function render(context) {
       field('交接单', reference), field('交接方', destination),
       field('出库数量', quantity), send, output,
       record.available === 0 ? el('p', { class: 'problem' }, '当前没有可发货库存。') : null),
-    panel('实际出库档案', table(['交接单', '交接方', '数量', '处置单', '时间'],
+    panel('实际出库档案', table(['交接单', '交接方', '数量', '处置单', '岗位签认', '本次失效后补签', '时间'],
       record.shipments.map(move => [
         move.reference, move.destination, move.quantity,
         el('a', { href: '/api/batches/' + encodeURIComponent(record.batch) +
-          '/certificate?version=' + move.decision + '&download=1' }, 'v' + move.decision), move.timestamp,
+          '/certificate?version=' + move.decision + '&download=1' }, 'v' + move.decision),
+        approvalText(move), renewedText(move), move.timestamp,
       ]))),
   );
 }
